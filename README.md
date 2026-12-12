@@ -1,371 +1,219 @@
 # DustFlow
 
-Shamol eroziyasi va atmosferaning changlanishini monitoring qilish va bashoratlash uchun dasturiy majmua.
+Software for modelling wind erosion and the atmospheric transport of mineral dust.
 
 [![Python](https://img.shields.io/badge/python-3.8%2B-blue)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24374626.svg)](https://doi.org/10.5281/zenodo.24374626)
 
-## Tavsif
+*O'zbek tilidagi tavsif: [README_uz.md](README_uz.md).*
 
-DustFlow shamol eroziyasi natijasida yer sirtidan atmosferaga ko'tarilgan chang zarrachalarining ko'chishi va diffuziyasini uch o'lchovli nostatsionar model asosida hisoblaydi. Majmua emissiya sxemasidan tortib natijalarni vizuallashtirishgacha bo'lgan butun jarayonni qamrab oladi.
+## Overview
 
-Majmua Buxoro davlat universitetida bajarilgan dissertatsiya ishi doirasida yaratilgan. Hisoblash yadrosi dissertatsiyaning II va III boblariga mos keladi.
+DustFlow computes the emission of dust from eroding soils and its transport, turbulent diffusion and deposition with a three-dimensional, non-stationary, size-resolved model. It covers the whole chain from input data to results:
 
-### 2.0 versiyadagi o'zgarishlar
+- emission driven by wind, soil moisture, soil texture, roughness and vegetation;
+- five transport fractions from 0.2 to 100 µm, each with its own settling velocity;
+- advection–diffusion in terrain-following coordinates, with emission and dry deposition imposed as a flux (third-kind) condition at the ground;
+- two time integrators: a fast first-order scheme and an accurate second-order scheme;
+- mass budget, comparison with observations, SQLite archive of runs, export to GIS formats;
+- command line, graphical interface (Matplotlib widgets) and Python API.
 
-| Qism | 1.x | 2.0 |
-|---|---|---|
-| Emissiya | Shao–Lu, Fécan, Raupach, White | (2.1)–(2.12): `u*t = u*t0(d_s) f_w f_r f_v`, `F_e = C_alpha * alpha * Q * (1 - C_v)`, `alpha = 100 * 10^(0.134 %clay - 6)`, `C_alpha = 1e-2` |
-| Fraksiyalar | 5 ta | 5 ta, `F_e,i = p_i F_e`, p = 0,049; 0,327; 0,088; 0,327; 0,208 (2.25) |
-| Shamol, diffuziya | darajali profil, Monin–Obuxov | logarifmik profil (2.23), `K_z = kappa u* (min(z, h_s) + h_0)` (2.24) |
-| Cho'kish tezligi | Stoks | `w_s f(Re(w_s)) = g tau`, `f(Re) = 1 + 0.15 Re^0.687` (3.6); `w_d = w_s + w_dt` (2.22) |
-| Zarracha tezliklari | Stoks, CN + BDF2 | DustVel 2.0 yadrosi: (3.20), (3.23), (3.25) va iteratsiya (3.26) |
-| Chegaraviy shartlar | konservativ chekli hajm | (2.16)–(2.21), (3.8): uch nuqtali formulalar, progonka koeffitsiyentlari alpha_0, beta_0 va th_N |
-| Sonli sxema | CN + van Leer, 1 rejim | ikki rejim: `tezkor` (II bob) va `aniq` (III bob) |
-| Vertikal to'r | tekis, L = 20 | yer sirti yaqinida quyuqlashgan, L = 30 (birinchi qatlam ≈ 0,5 m) |
+DustFlow was developed at Bukhara State University (Uzbekistan) within a doctoral dissertation. The particle-velocity part is shared with the companion program [DustVel](https://github.com/ShafiyevT/DustVel).
 
-## Arxitektura
+The only required dependencies are NumPy and Matplotlib; a regional dust storm on a 60×60×30 grid is simulated in minutes on a laptop.
 
-![Arxitektura](docs/arxitektura.png)
+## A note on names
 
-| Qatlam | Modullar | Vazifasi |
-|---|---|---|
-| 1. Foydalanuvchi | `gui`, `cli`, `config` | interaktiv oyna, buyruqlar qatori, stsenariy JSON |
-| 2. Boshqaruv | `model`, `balance` | hisoblash sikli, massa balansi |
-| 3. Hisoblash | `solver`, `emission`, `velocity` | matematik yadro |
-| 4. Ma'lumot tuzilmalari | `grid`, `data` | `Tor`, `KirishMaydonlari` |
-| 5. Saqlash | `db`, `eksport`, `io_geo`, `karta`, `logging` | SQLite, NetCDF/GeoTIFF, CSV/ASCII Grid, OSM kartalar |
+Module, function and parameter names are in Uzbek. The most frequent ones are:
 
-## Matematik model
-
-Har bir fraksiya `i = 1..5` uchun relyefga moslashgan koordinatalarda `s = (z - eta)/He`, `He = Hz - eta` (3.9)–(3.12):
-
-```
-dth/dt + v_x dth/dx + v_y dth/dy + omega dth/ds
-    = (1/He) d/dx(He K_x dth/dx) + (1/He) d/dy(He K_y dth/dy) + (1/He^2) d/ds(K_z dth/ds) - sigma th + f
-
--K_x dth/dx |x=0  = xi (th_E - th),       K_x dth/dx |x=Lx = xi (th_E - th)      (y bo'yicha ham)
--K_z dth/dz |z=eta = F_e,i - w_d,i th,    K_z dth/dz |z=Hz = xi_z (th_E - th)
-```
-
-## Sonli sxema
-
-Fazoviy operator yuqori oqim (upwind) yaqinlashuvida yoziladi, (3.37):
-
-```
-Lambda th_i = A_i th_{i-1} - (A_i + C_i) th_i + C_i th_{i+1},
-A_i = K_{i-1/2}/h^2 + v_i^+/h,   C_i = K_{i+1/2}/h^2 - v_i^-/h
-```
-
-Uch diagonalli sistemalar progonka usuli bilan yechiladi. Chegaraviy shartlar uch nuqtali bir tomonlama formulalar orqali progonka koeffitsiyentlariga kiritiladi:
-
-```
-alpha_0 = K(4c_1 - b_1) / (3Kc_1 - Ka_1 + 2h xi c_1),
-beta_0  = (K d_1 + 2h c_1 g) / (3Kc_1 - Ka_1 + 2h xi c_1),
-th_N    = (2h g + K(4beta_{N-1} - beta_{N-2} - alpha_{N-2} beta_{N-1}))
-          / (3K + 2h xi + K alpha_{N-2} alpha_{N-1} - 4K alpha_{N-1}).
-```
-
-Vertikal to'r notekis bo'lgani uchun dastur bu formulalarning notekis qadamli umumlashmasidan foydalanadi. Tekis to'rda u yuqoridagi formulalarga aynan teng bo'ladi (`tests/test_yechuvchi.py` da tekshiriladi).
-
-**`--sxema tezkor`** — II bob, § 2.3. Fazoviy yo'nalishlar bo'yicha ajratish qo'llaniladi: `n → Ox → Oy → Oz → n+1`. Har bir bosqich to'liq `dtau` qadam bilan, oshkormas sxemada bajariladi; `sigma` va `f` bosqichlar orasida teng taqsimlanadi. Vaqt bo'yicha aniqlik birinchi tartibli.
-
-**`--sxema aniq`** (standart) — III bob, § 3.3. Makroqadam uchta kichik qadamga bo'linadi:
-
-| Bosqich | Sxema | `gamma` | Tenglama |
+| Name | Meaning | Name | Meaning |
 |---|---|---|---|
-| `n → n+1/3` | simmetrik oshkormas sxema (Krank–Nikolson) | `dtau/6` | `th - gamma Lambda th = th^n + gamma Lambda th^n + 2 gamma f` |
-| `n+1/3 → n+2/3` | ikkinchi tartibli uch qatlamli oshkormas sxema (BDF2) | `2dtau/9` | `th - gamma Lambda th = (4th^k - th^{k-1})/3 + gamma f` |
-| `n+2/3 → n+1` | ikkinchi tartibli uch qatlamli oshkormas sxema (BDF2) | `2dtau/9` | ↑ |
+| `Tor` | grid | `ishga_tushir` | run |
+| `KirishMaydonlari` | input fields | `massa_balansi` | mass budget |
+| `relyef_yarat` | create (synthetic) terrain | `yuza_konsentratsiya` | ground-level concentration |
+| `buxoro_maydonlari` | Bukhara-type sample input fields | `chokindi` | deposit |
+| `sxema="aniq"` | accurate (2nd-order) mode | `sxema="tezkor"` | fast (1st-order) mode |
+| `qarshilik="re"` | drag f(Re) | `qarshilik="stoks"` | Stokes drag |
+| `stsenariy` | scenario | `baza` | database |
+| `eksport` | export | `yonalish` | wind direction |
 
-Har bir kichik qadamdagi uch o'lchovli tenglama fazoviy yo'nalishlar bo'yicha ajratishga asoslangan iteratsiya bilan yechiladi, (3.43):
+Keys of `massa_balansi()`: `Q` airborne mass, `Q_em` emitted, `Q_cho` deposited, `Q_chiq` left through the boundaries, `Q_yut` removed in the air, `kesilgan` mass added by clipping negative values, `qoldiq` residual (kg), `nisbiy` relative residual (%).
 
-```
-th^(m+1/3) - gamma Lam1 th^(m+1/3)            = F + gamma (Lam2 + Lam3 - sigma) th^(m)
-th^(m+2/3) - gamma Lam2 th^(m+2/3)            = th^(m+1/3) - gamma Lam2 th^(m)
-th^(m+1)   - gamma (Lam3 - sigma) th^(m+1)    = th^(m+2/3) - gamma (Lam3 - sigma) th^(m)
-```
-
-Iteratsiya `max|th^(m+1) - th^(m)| <= eps max|th^(m+1)|`, `eps = 1e-6` shartda to'xtatiladi. Odatda kichik qadamda 2–3 marta takrorlanadi. Vaqt bo'yicha aniqlik ikkinchi tartibli.
-
-Ikki rejimning farqi:
-
-| | `tezkor` | `aniq` |
-|---|---|---|
-| Vaqt bo'yicha tartib | 1 | 2 |
-| Bir makroqadamdagi progonkalar | 3 | ≈ 3 × 3 × (2–3) |
-| Hisoblash vaqti (60×60×30, 6 soat, `dt = 120` s) | ≈ 50 s | ≈ 115 s |
-| Qachon ishlatiladi | tezkor baholash, ko'p variantli hisob | asosiy hisoblar, katta vaqt qadami |
-
-## Ma'lumotlar bazasi
-
-SQLite bazasi beshta jadvaldan iborat: `seanslar`, `maydonlar`, `qatorlar`,
-`suratlar`, `kuzatuvlar`. Baza quyidagilarni ta'minlaydi:
-
-- sutkalik hisoblashlarni bir-biri bilan solishtirish;
-- takroriy hisoblashlardan qochish (parametrlar bo'yicha SHA-256 barmoq izi);
-- uzilgan hisoblashni oxirgi suratdan davom ettirish (`model.davom_ettir()`);
-- kuzatuv ma'lumotlari bilan solishtirish uchun arxiv yuritish.
-
-## O'rnatish
+## Installation
 
 ```bash
 git clone https://github.com/ShafiyevT/DustFlow.git
 cd DustFlow
-pip install -r requirements.txt
-pip install scipy netCDF4 rasterio      # stsenariylar (NetCDF/GeoTIFF) uchun
+pip install -r requirements.txt                  # numpy, matplotlib
+pip install -r requirements-ixtiyoriy.txt        # optional: real data, NetCDF/GeoTIFF, maps
 ```
 
-## Stsenariylar
+No compilation is needed. Windows, Linux and macOS are supported.
 
-Majmua NetCDF va GeoTIFF formatidagi geofazoviy ma'lumotlar bilan ishlaydi.
-Buxoro viloyati uchun 10 ta namunaviy stsenariy tayyorlangan.
+## Quick start
 
-### Stsenariylarni yaratish
-
-```bash
-python -m dustflow --stsenariy-yarat
-```
-
-Har bir stsenariy uchun alohida katalogda quyidagi fayllar yaratiladi:
-
-| Fayl | Format | Aniqlik | Mazmuni | Manba |
-|---|---|---|---|---|
-| `meteo.nc` | NetCDF | 0,25° | `u10`, `v10`, `t2m`, `swvl1` | ERA5 / ERA5-Land |
-| `relyef.tif` | GeoTIFF | 0,01° | balandlik | SRTM |
-| `qoplam.tif` | GeoTIFF | 0,05° | o'simlik qoplami | MODIS LAI |
-| `tuproq.tif` | GeoTIFF | 0,05° | gil ulushi | SoilGrids |
-| `z0.tif`, `A_ef.tif` | GeoTIFF | 0,05° | g'adir-budurlik, eroziyaga beriluvchan yuza | MODIS Land Cover |
-| `manbalar.json` | JSON | — | maydonlar tavsifi va manbalari | — |
-
-### Ro'yxatni ko'rish
-
-```bash
-python -m dustflow --royxat
-```
-
-| № | Identifikator | Nomi | Sana | Mavsum |
-|---|---|---|---|---|
-| 1 | `01_yoz_kuchli_boron` | Yozgi kuchli chang bo'roni | 2025-07-18 | yoz |
-| 2 | `02_yoz_ortacha` | Yozgi o'rtacha shamol | 2025-07-05 | yoz |
-| 3 | `03_bahor_boron` | Bahorgi chang bo'roni | 2025-04-12 | bahor |
-| 4 | `04_kuz_quruq` | Kuzgi quruq davr | 2025-10-08 | kuz |
-| 5 | `05_qish_nam` | Qishki nam sharoit | 2026-01-22 | qish |
-| 6 | `06_afgon_shamoli` | «Afg'on» shamoli | 2025-06-14 | yoz |
-| 7 | `07_sokin_kun` | Sokin kun (nazorat varianti) | 2025-05-20 | bahor |
-| 8 | `08_sugorish_mavsumi` | Sug'orish mavsumi | 2025-06-28 | yoz |
-| 9 | `09_qurgoqchilik` | Qurg'oqchilik yili | 2025-08-11 | yoz |
-| 10 | `10_ekstremal` | Ekstremal chang bo'roni | 2025-07-29 | yoz |
-
-### Stsenariyni tanlash
-
-Uch usul mavjud.
-
-**1. Buyruqlar qatorida — raqami yoki identifikatori bo'yicha:**
-
-```bash
-python -m dustflow --stsenariy 6
-python -m dustflow --stsenariy 06_afgon_shamoli
-python -m dustflow --stsenariy afgon           # nomi bo'yicha qisman moslik
-```
-
-Qo'shimcha parametrlar: `-T 12` (davri, soat), `--dt 120`, `-N 60`, `-L 30` (to'r),
-`--sxema aniq|tezkor`, `--qarshilik re|stoks`, `--beta-s 8`, `--C-alpha 1e-2`,
-`--eksport natijalar` (GIS formatlariga eksport).
-
-**2. Grafik interfeysda — «STSENARIY» surgichi orqali:**
-
-```bash
-python -m dustflow --gui
-```
-
-Surgichni 1 dan 10 gacha suring; tanlangan stsenariyning nomi, tavsifi va sanasi
-darhol ko'rinadi. «stsenariy ma'lumotlari» katagi belgilangan bo'lsa, hisoblash
-NetCDF/GeoTIFF fayllaridan olinadi; belgi olib tashlansa, «QO'LDA BERISH»
-bo'limidagi surgichlar ishlaydi.
-
-**3. Dasturda:**
-
-```python
-from dustflow.io_geo import stsenariylar_royxati, stsenariy_yukla
-
-r = stsenariylar_royxati("stsenariylar")
-k, tavsif = stsenariy_yukla(r[5]["yol"], t)      # 6-stsenariy
-```
-
-### Natijalarni solishtirish
-
-Har bir hisoblash bazaga yoziladi va seans raqami beriladi:
-
-```bash
-python -m dustflow --solishtir 1 2 6 10
-```
-
-## Foydalanish
-
-### Grafik interfeys
-
-```bash
-python -m dustflow --gui
-```
-
-«SOZLAMALAR» bo'limidagi «aniq sxema (2-tartib)» katagi olib tashlansa, `tezkor` rejim ishlatiladi.
-
-![Interfeys](docs/gui.png)
-
-### Kutubxona sifatida
+### Python API
 
 ```python
 from dustflow.grid import Tor, relyef_yarat
 from dustflow.data import buxoro_maydonlari
 from dustflow.model import Model
 
-t = Tor(Lx=380e3, Ly=390e3, Hz=5000.0, N=60, M=60, L=30, beta_s=8.0)
-t.eta = relyef_yarat(t); t.He = t.Hz - t.eta
+t = Tor(Lx=380e3, Ly=390e3, Hz=5000.0, N=40, M=40, L=30, beta_s=8.0)   # domain (m) and grid
+t.eta = relyef_yarat(t); t.He = t.Hz - t.eta                           # synthetic terrain
 
-k = buxoro_maydonlari(t, U10_qiymat=12.0, yonalish=40.0)
-m = Model(t, k, sxema="aniq", qarshilik="re", C_alpha=1e-2)
-m.ishga_tushir(T=12*3600, dt=120.0)
+k = buxoro_maydonlari(t, U10_qiymat=12.0, yonalish=40.0)               # sample input fields
+m = Model(t, k, sxema="aniq", qarshilik="re")                          # accurate mode
+m.ishga_tushir(T=6 * 3600, dt=120.0)                                   # 6 h, step 120 s
 
 print(m.massa_balansi())
-print(m.v_t)                        # muvozanat cho'kish tezliklari w_s, m/s
-yuza = m.yuza_konsentratsiya()      # kg/m3
+C = m.yuza_konsentratsiya()                                            # kg/m3, all fractions
 ```
 
-Asosiy parametrlar: `sxema` (`"aniq"` | `"tezkor"`), `qarshilik` (`"re"` | `"stoks"`), `C_alpha`, `K_h` (gorizontal diffuziya, m²/s), `h_s`, `h_0` (2.24), `w_dt` (2.22), `xi` (yon chegaralar; `None` — o'rtacha shamol tezligi), `xi_z`, `sigma`, `eps`.
+The same example is in `examples/misol.py` (about 25 s in the accurate mode on one CPU core).
 
-### Buyruqlar qatori
+Main `Model` parameters: `sxema` (`"aniq"` | `"tezkor"`), `qarshilik` (`"re"` | `"stoks"`), `C_alpha` (emission calibration coefficient, default 1e-2), `K_h` (horizontal diffusion, m²/s), `h_s`, `h_0` (surface-layer parameters of K_z), `w_dt` (turbulent deposition velocity), `xi`, `xi_z` (exchange coefficients at the lateral and top boundaries), `sigma` (removal rate), `eps` (iteration tolerance).
+
+### Command line
 
 ```bash
+python -m dustflow --stsenariy-yarat          # generate 10 sample scenarios (Bukhara region)
+python -m dustflow --royxat                   # list scenarios
 python -m dustflow --stsenariy 3 --sxema aniq -T 12 --dt 120
-python -m dustflow --stsenariy 3 --sxema tezkor --qarshilik stoks     # II bobdagi chiziqli model
-python -m dustflow --stsenariy 3 --C-alpha 5e-3 --eksport natijalar
+python -m dustflow --stsenariy 3 --sxema tezkor --qarshilik stoks     # linear model of ch. II
+python -m dustflow --stsenariy 3 --eksport natijalar                 # export results
+python -m dustflow --solishtir 1 2 6                                 # compare stored runs
 ```
 
-### Baza bilan ishlash
+Other options: `-N`, `-L` (grid), `--beta-s` (vertical grid refinement), `--C-alpha`, `--U10`, `--yonalish`, `--baza` (database file). Run `python -m dustflow -h` for the full list.
 
-```python
-from dustflow.db import Baza
-from dustflow.config import Stsenariy
-
-st = Stsenariy(U10=12.0, T=12*3600)
-b = Baza("dustflow.db")
-
-mavjud = b.seans_bormi(st.kalit())      # takroriy hisoblashni tekshirish
-sid = b.seans_ochish(st.nom, st.kalit())
-m.ishga_tushir(T=st.T, dt=st.dt, baza=b, seans_id=sid, surat_qadam=30)
-
-print(b.qatorlar(sid))                   # vaqt qatorlari
-print(b.solishtirish([1, 2, 3]))         # seanslarni solishtirish
-```
-
-### Karta ustida chizish
-
-Natijalarni haqiqiy karta asosida koʻrsatish uchun `karta` moduli ishlatiladi.
-Karta asosi OpenStreetMap plitkalaridan olinadi:
+### Graphical interface
 
 ```bash
-pip install contextily
-python examples/karta_misol.py
+python -m dustflow --gui
 ```
 
-yoki dasturda:
+Sliders select the scenario (1–10) or set wind, moisture and other parameters by hand; the check box «aniq sxema (2-tartib)» switches between the accurate and the fast mode.
 
-```python
-from dustflow.karta import karta_chiz
+![GUI](docs/gui.png)
 
-karta_chiz(t.x, t.y, C, lon0=64.4252, lat0=39.7682,
-           manba_qutisi=(x0, y0, x1, y1), yonalish=40.0,
-           asos="OSM",          # yoki "CARTO", "TOPO"
-           yol="karta.png")
+## Architecture
+
+![Architecture](docs/arxitektura.png)
+
+| Layer | Modules | Purpose |
+|---|---|---|
+| 1. User | `gui`, `cli`, `config` | interactive window, command line, scenario description |
+| 2. Control | `model`, `balance` | time loop, hourly forcing update, mass budget |
+| 3. Numerical core | `solver`, `emission`, `velocity` | mathematical model |
+| 4. Data structures | `grid`, `data` | grid, input fields, wind and diffusion |
+| 5. Storage | `db`, `eksport`, `io_geo`, `karta` | SQLite, NetCDF/GeoTIFF input, CSV / ASCII Grid / NPZ export, maps |
+
+Each layer calls only the layer below it.
+
+## Mathematical model
+
+For each fraction `i = 1..5`, in terrain-following coordinates `s = (z - eta)/He`, `He = Hz - eta`:
+
+```
+dth/dt + v_x dth/dx + v_y dth/dy + omega dth/ds
+    = (1/He) d/dx(He K_x dth/dx) + (1/He) d/dy(He K_y dth/dy) + (1/He^2) d/ds(K_z dth/ds) - sigma th + f
+
+-K_z dth/dz |z=eta = F_e,i - w_d,i th          (emission and dry deposition at the ground)
+ K_z dth/dz |z=Hz  = xi_z (th_E - th)          (top)
+-/+ K dth/dn       = xi (th_E - th)            (lateral faces)
 ```
 
-Internet mavjud boʻlmaganda modul sxematik asosga avtomatik oʻtadi va
-xatolik bermaydi.
+- **Emission** (`emission`): threshold friction velocity (Shao and Lu, 2000) with corrections for soil moisture (Fécan et al., 1999) and roughness (Raupach et al., 1993); saltation flux (White, 1979); vertical flux through the sandblasting efficiency (Marticorena and Bergametti, 1995), `F_e = C_alpha * alpha * Q * (1 - C_v) * A_ef`; split into fractions with mass shares p = 0.049, 0.327, 0.088, 0.327, 0.208.
+- **Settling** (`velocity`): `w_s f(Re(w_s)) = g tau`, `f(Re) = 1 + 0.15 Re^0.687`; deposition velocity `w_d = w_s + w_dt`.
+- **Wind and diffusion** (`data`): logarithmic profile from the 10-m wind, vertical wind from the continuity equation, `K_z = kappa u* (min(z, h_s) + h_0)`.
 
-### Eksport
+## Numerical methods
 
-```python
-from dustflow.eksport import csv_eksport, ascii_grid_eksport, npz_eksport, hisobot
+The spatial operator uses upwind differences for advection and central differences for diffusion:
 
-y = m.yuza_konsentratsiya()
-ascii_grid_eksport("natijalar/C.asc", t, y)   # QGIS / ArcGIS uchun
-hisobot("natijalar/hisobot.txt", m, st)
+```
+Lambda th_i = A_i th_{i-1} - (A_i + C_i) th_i + C_i th_{i+1},
+A_i = K_{i-1/2}/h^2 + v_i^+/h,   C_i = K_{i+1/2}/h^2 - v_i^-/h   (A, C >= 0)
 ```
 
-## IV bob hisoblarini qayta bajarish
+All one-dimensional problems are tridiagonal and are solved by the Thomas algorithm, vectorised over all grid lines. Boundary conditions are approximated by three-point one-sided formulas built into the algorithm; on the graded vertical grid their non-uniform generalisation is used (the uniform-grid formulas are recovered exactly, which is checked in the tests).
 
-`ivbob_hisob/` papkasidagi skriptlar dissertatsiyaning IV bobidagi barcha hisob va rasmlarni qayta bajaradi. Bularga 2025-yil 28–30-aprel chang bo'roni, C_α ni kalibrlash, sezgirlik tahlili, stansiyalar va CAMS bilan taqqoslash hamda qurilish maydoni hisobi kiradi:
+| | `tezkor` (fast) | `aniq` (accurate, default) |
+|---|---|---|
+| Method | directional splitting x → y → z, implicit Euler substeps | step = Crank–Nicolson + BDF2 + BDF2 substeps; each substep solved by directional sweeps with stabilising corrections, iterated to tolerance 1e-6 |
+| Order in time | 1 | 2 (L-stable, no splitting error) |
+| Typical use | quick estimates, many variants | main computations, large time steps |
+
+The vertical grid is refined towards the ground, `s_k = (exp(beta k/L) - 1)/(exp(beta) - 1)`; with `L = 30`, `beta_s = 8` the first level is about 0.5 m above the surface. This refinement is required for an accurate surface flux: on a uniform grid the mass budget residual can exceed 100 %.
+
+## Real input data
+
+`malumot_yuklash.py` downloads and prepares input data for any bounding box:
+
+| Field | Source | Key needed |
+|---|---|---|
+| 10-m wind, 2-m temperature, soil moisture | ERA5-Land (Copernicus CDS) | yes (free) |
+| Dust / PM10 reanalysis (validation) | CAMS EAC4 (Copernicus ADS) | yes (free) |
+| Clay content, bulk density | SoilGrids 2.0 | no |
+| Terrain | Copernicus DEM GLO-90 | no |
+| Land cover → z0, vegetation, erodible fraction | ESA WorldCover 2021 | no |
 
 ```bash
-python ivbob_hisob/hammasi.py          # s01 … s10, taxminan 2 soat (2 yadro)
+python malumot_yuklash.py tekshir                                  # check access
+python malumot_yuklash.py statik                                   # terrain, soil, land cover
+python malumot_yuklash.py era5 --dan 2025-04-27 --gacha 2025-05-01 # meteorology
+python malumot_yuklash.py cams --dan 2025-04-27 --gacha 2025-05-01 # CAMS for validation
 ```
 
-Kirish ma'lumotlari `haqiqiy_malumot/` papkasida bo'lishi kerak:
+Step-by-step instructions (in Uzbek): [YORIQNOMA_malumot.md](YORIQNOMA_malumot.md).
 
-- `statik/*.tif`;
-- `era5/era5land_2025-04-20_2025-05-01.nc`;
-- `cams/cams_eac4_2025-03-01_2025-05-31.nc`;
-- `stansiyalar/portal_soatlik.csv`.
+Observation scripts: `portal_yuklash.py` (hourly PM2.5/PM10 archive of the Uzhydromet portal), `uzgidromet_yigish.py` (hourly collection from monitoring.meteo.uz, which keeps no archive), `openaq_yukla.py` (OpenAQ). Module `dustflow.validatsiya` computes MB, NMB, RMSE, NMSE, FB, FAC2, correlation and Willmott's index.
 
-Ular hajmi katta bo'lgani uchun repozitoriyga kiritilmagan. Ularni `malumot_yuklash.py` bilan yuklab olish mumkin (`YORIQNOMA_malumot.md` ga qarang). Natijalar `ivbob_natija/` ga yoziladi: `hisobot.txt`, `rasm_4_*.png`, `*.json`.
+## Results and database
 
-8-qadam (`s08_vakillik.py`) dissertatsiyaning 2-ilovasidagi tahlilni bajaradi. U har bir stansiya bo'yicha alohida statistikani hamda vakillik va vaqt siljishi tahlilini (stansiya atrofidagi 3×3 va 5×5 yacheyka, −6…+6 soat siljish) `vakillik.txt` va `vakillik.json` ga yozadi. Buning uchun 2-qadam stansiya atrofidagi 5×5 yacheykadagi qiymatlarni `boron_{variant}_qoshni.pkl` ga saqlaydi.
+Runs are stored in an SQLite database with five tables (runs, fields, time series, snapshots, observations). A SHA-256 fingerprint of the parameters prevents duplicate runs, and an interrupted run can be resumed with `Model.davom_ettir()`. Fields are exported to CSV, ESRI ASCII Grid (QGIS/ArcGIS) and NPZ (`dustflow.eksport`); `dustflow.karta` draws them over OpenStreetMap tiles (falls back to a schematic map offline).
 
-9–11-qadamlar CMES maqolasi uchun. `s09_bir_moda.py` 48 soatlik bo'ronni besh transport fraksiyasi bilan va 0,2–100 µm oralig'ini qamragan bitta effektiv moda bilan hisoblaydi. U ularning massa balansi va yer sirti konsentratsiyasini `bir_moda_taqqoslash.txt` va `bir_moda_taqqoslash.json` ga yozadi. `s10_maqola_rasmlari.py` maqola rasmlarini jurnaldagi bosma o'lchamida `ivbob_natija/maqola/` ga chizadi: asosiy matndagi Fig. 2–5 va qo'shimcha materialdagi Fig. S2, S4 (PNG 300 dpi va TIFF 900 dpi, RGB).
+## Reproducing published results
 
-Shamol maydonining vertikal tashkil etuvchisi uzluksizlik tenglamasidan yer sirtidan yuqoriga integrallab topiladi. Yuqori chegara orqali havo oqimi cheklanmaydi. Bu advektiv shakldagi sxemada massa balansini saqlaydi: 2025-yil aprel bo'roni hisobida nomuvofiqlik 1 % dan kichik.
+`ivbob_hisob/` reproduces all computations and figures of chapter IV of the dissertation and of the related journal papers (dust storm of 28–30 April 2025 over the Bukhara region, calibration, sensitivity, comparison with stations and CAMS, construction-site case):
 
-IV bob hisoblarida kalibrlangan `C_alpha = 0.75e-2` ishlatiladi (`ivbob_hisob/umumiy.py`, `C_ALPHA`). Dasturdagi standart qiymat II bobdagi boshlang'ich `1e-2` bo'lib qoladi. Model emissiyaga nisbatan chiziqli, shuning uchun boshqa `C_alpha` uchun natijalarni qayta hisoblamasdan ham masshtablash mumkin.
+```bash
+python ivbob_hisob/hammasi.py        # about 2 h on 2 cores; requires data in haqiqiy_malumot/
+```
 
-`KirishMaydonlari.z0_shamol` ixtiyoriy maydoni shamol profili va `K_z` uchun ishlatiladigan transport g'adir-budurligini emissiya uchun ishlatiladigan `z0` dan ajratadi. U lokal masalalarda kerak bo'ladi: masalan, shahar ichidagi qurilish maydonida emissiya yalang'och grunt bo'yicha (`z0 = 1e-3` m), havo oqimi esa shahar qurilmasi bo'yicha (`z0_shamol = 0.3` m) hisoblanadi. `None` bo'lsa, `z0` ishlatiladi.
-
-## Testlar
+## Tests
 
 ```bash
 python tests/test_yechuvchi.py
 ```
 
-Testlar quyidagilarni tekshiradi:
+The 12 tests check the emission formulas and their linearity in `C_alpha`, settling velocities, relaxation of the particle velocity field, the boundary closure against the uniform-grid formulas, conservation in a closed domain, the mass budget with emission, deposition and outflow, removal against an analytical solution, first- and second-order convergence of the two modes, and monotonicity of the fast mode. They run in about one second.
 
-- emissiya formulalari (2.3), (2.11), (2.25) va emissiyaning `C_alpha` ga chiziqli bog'liqligi;
-- muvozanat cho'kish tezliklari (3.6) va Stoks qonunidan farq;
-- zarracha tezliklari maydonining muvozanatga intilishi (L-turg'unlik);
-- umumlashgan progonka formulalarining tekis to'rda `alpha_0`, `beta_0`, `th_N` formulalariga tengligi;
-- statik holatning saqlanishi va yopiq sohada massaning saqlanishi;
-- emissiya, cho'kish va oqib chiqish bo'yicha massa balansi;
-- yutilishning analitik yechimga mosligi;
-- `aniq` rejimda ikkinchi, `tezkor` rejimda birinchi tartibli yaqinlashish;
-- `tezkor` rejimning monotonligi.
+## Limitations
 
-## Namunaviy natija
+- Neutral stratification is assumed in the turbulence closure; wet deposition and coagulation are not represented.
+- The wind is reconstructed from the 10-m wind (logarithmic profile and continuity), not computed by a dynamical model.
+- The advective-form scheme does not conserve mass exactly; the residual is reported by `massa_balansi()` and is about 1 % on the recommended vertical grid.
+- The Crank–Nicolson substep is not monotone: small negative values at sharp fronts are set to zero and the added mass is reported as `kesilgan`.
 
-1-stsenariy, `60×60×30` to'r, `dt = 120` s, 6 soat:
+## Citation
 
-| Kattalik | `tezkor` | `aniq` |
-|---|---|---|
-| Sirtdan chiqqan massa, ming t | 307,7 | 307,7 |
-| Cho'kkan / chegaradan chiqqan / sohada, ming t | 166,8 / 72,7 / 70,7 | 166,8 / 72,6 / 70,4 |
-| Yer sirtidagi konsentratsiya, o'rtacha / maks., µg/m³ | 1182 / 4105 | 1181 / 4140 |
-| Massa balansi nomuvofiqligi | 0,3 % | 0,5 % |
-| Hisoblash vaqti | 50 s | 115 s |
+If you use DustFlow, please cite the software:
 
-Massa balansi nomuvofiqligi tugunli to'rdagi advektiv shakldagi sxemaning konservativlik xatosini ko'rsatadi. U vertikal to'r maydalashtirilganda kamayadi (II bobdagi tekis to'rda 194 %, `L = 30`, `beta_s = 8` da 0,1–0,5 %). Yopiq sohadagi test masalalarida nomuvofiqlik 0,1 % dan oshmaydi.
+> Bobojonova M.A., Shafiyev T.R. DustFlow: software for modelling wind erosion and atmospheric dust transport. Version 2.0.1. Zenodo, 2026. https://doi.org/10.5281/zenodo.24374626
 
-## Cheklovlar
+See also [CITATION.cff](CITATION.cff).
 
-- Advektiv shakldagi tugunli sxema massani aynan saqlamaydi. Nomuvofiqlik `Model.massa_balansi()` orqali nazorat qilinadi.
-- Uch nuqtali chegaraviy formulalar yer sirti yaqinidagi gradientlar yaxshi ajratilishini talab qiladi. Shuning uchun vertikal to'r quyuqlashtiriladi (`beta_s`, `L >= 30`).
-- `simmetrik` bosqich monoton emas. Keskin uzilishli boshlang'ich holatda kichik manfiy qiymatlar paydo bo'lishi mumkin. Ular nolga tenglashtiriladi va qo'shilgan massa `kesilgan` sifatida hisobga olinadi.
-- Metrik hadlar diffuzion operatorlarda soddalashtirilgan (kichik qiyalik).
-- Nam yuvilish va koagulyatsiya hisobga olinmagan.
-- Stsenariy ma'lumotlari namunaviy generator orqali yaratiladi. Haqiqiy ERA5/MODIS fayllari ham `io_geo` moduli orqali o'qiladi, ammo ularning o'zgaruvchi nomlari `manbalar.json` faylida ko'rsatilishi kerak.
+## Related project
 
-## Bog'liq loyiha
+[DustVel](https://github.com/ShafiyevT/DustVel) computes the velocities and trajectories of individual dust particles; the `velocity` module of DustFlow is its field version.
 
-[DustVel](https://github.com/ShafiyevT/DustVel) — zarrachalar harakat tezliklarini hisoblovchi alohida vosita. DustFlow 2.0 ning `velocity` moduli DustVel 2.0 yadrosining maydon ko'rinishidir.
+## Contact
 
-## Litsenziya
+Madina Bobojonova (babajanovamadina93@gmail.com), Tursun Shafiyev (tursunshafiyev@gmail.com), Bukhara State University. Questions and bug reports are welcome as GitHub issues.
 
-MIT — [LICENSE](LICENSE) fayliga qarang.
+## License
+
+MIT — see [LICENSE](LICENSE).
