@@ -21,6 +21,9 @@ Run all commands from the repository root.
 | `python rv/boron.py S10 dsingle=10 out=rv/out_k` | single-mode run with a 10 µm representative diameter |
 | `python rv/boron.py F26 start=2026021400 hours=72 out=rv/out_k` | February 2026 event, frozen configuration |
 | `python rv/boron.py F26dry start=2026021400 hours=72 wcap=dry out=rv/out_k` | February 2026 event, dry-surface diagnostic |
+| `python rv/kesh_may.py` | hourly forcing cache for 15–19 May 2025 (needs `era5land_2025-05-15_2025-05-19.nc`) |
+| `python rv/boron.py M25 start=2025051600 hours=72 out=rv/out_k` | May 2025 event, frozen configuration |
+| `SCALE=1.521 python rv/may.py M25` | evaluation of the May 2025 event against stations and CAMS |
 | `python rv/sez.py` | ±25 % sensitivity of 15 parameters |
 | `python rv/baho.py K72 0.0114075` | evaluation against stations and CAMS |
 | `python rv/taqqos.py 1.521` | five fractions vs single mode |
