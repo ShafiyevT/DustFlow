@@ -131,7 +131,7 @@ dth/dt + v_x dth/dx + v_y dth/dy + omega dth/ds
 
 ## Numerical methods
 
-The spatial operator uses upwind differences for advection and central differences for diffusion:
+The spatial operator uses upwind differences for advection and central differences for diffusion (since version 2.1.0, `adveksiya="koren"` adds a Koren-limited second-order correction to the horizontal advection):
 
 ```
 Lambda th_i = A_i th_{i-1} - (A_i + C_i) th_i + C_i th_{i+1},
@@ -176,6 +176,8 @@ Observation scripts: `portal_yuklash.py` (hourly PM2.5/PM10 archive of the Uzhyd
 Runs are stored in an SQLite database with five tables (runs, fields, time series, snapshots, observations). A SHA-256 fingerprint of the parameters prevents duplicate runs, and an interrupted run can be resumed with `Model.davom_ettir()`. Fields are exported to CSV, ESRI ASCII Grid (QGIS/ArcGIS) and NPZ (`dustflow.eksport`); `dustflow.karta` draws them over OpenStreetMap tiles (falls back to a schematic map offline).
 
 ## Reproducing published results
+
+Version 2.1.0 corrects the surface boundary condition and adds limited second-order advection; see [CHANGELOG.md](CHANGELOG.md). The scripts for the revised CMES paper are in [`rv/`](rv/README.md) and [`verif/`](rv/README.md#verification).
 
 `ivbob_hisob/` reproduces all computations and figures of chapter IV of the dissertation and of the related journal papers (dust storm of 28–30 April 2025 over the Bukhara region, calibration, sensitivity, comparison with stations and CAMS, construction-site case):
 

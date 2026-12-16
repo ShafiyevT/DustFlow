@@ -91,7 +91,7 @@ class Yechuvchi:
     """Ko'chish-diffuziya masalasi uchun bitta fraksiya yechuvchisi."""
 
     def __init__(self, tor, Kx, Ky, Kz, sigma=0.0, sxema="aniq", xi=1e-3, xi_z=1e-4,
-                 th_E=0.0, eps=1e-6, smax=30, manfiy_kesish=True, cheklovchi=None):
+                 th_E=0.0, eps=1e-6, smax=30, manfiy_kesish=True, cheklovchi=None, adveksiya="upwind"):
         if sxema not in ("aniq", "tezkor"):
             raise ValueError("sxema: 'aniq' yoki 'tezkor'")
         self.tor = tor
@@ -105,6 +105,10 @@ class Yechuvchi:
         self.th_E = th_E
         self.eps, self.smax = eps, smax
         self.manfiy_kesish = manfiy_kesish
+        # adveksiya: "upwind" — birinchi tartibli oqimga qarshi farqlar (implicit);
+        # "koren" — gorizontal adveksiya uchun Koren cheklovchili ikkinchi tartibli sxema,
+        # upwind operatoriga kechiktirilgan tuzatma sifatida iteratsiyada qo'shiladi
+        self.adveksiya = adveksiya
         self.iteratsiyalar = []
         self._F2 = np.zeros((tor.N + 1, tor.M + 1)); self._wd = 0.0
         # metrik kattaliklar
@@ -155,6 +159,37 @@ class Yechuvchi:
         r = np.zeros_like(T)
         r[1:-1] = A[1:-1] * T[:-2] - (A[1:-1] + C[1:-1]) * T[1:-1] + C[1:-1] * T[2:]
         return np.moveaxis(r, 0, ax)
+
+    @staticmethod
+    def _koren(r):
+        return np.maximum(0.0, np.minimum(np.minimum(2.0 * r, (1.0 + 2.0 * r) / 3.0), 2.0))
+
+    def _D(self, th):
+        """Gorizontal adveksiya uchun yuqori tartibli tuzatma: -(v d th/dx)_HO + (v d th/dx)_UP.
+        Faqat chegaradan kamida ikki tugun ichkaridagi tugunlarda (chegaraviy oqimlar upwind bilan qoladi)."""
+        out = np.zeros_like(th)
+        if self.adveksiya != "koren":
+            return out
+        t = self.tor
+        for ax, v, h in ((0, self.vx, t.dx), (1, self.vy, t.dy)):
+            T = np.moveaxis(th, ax, 0); V = np.moveaxis(v, ax, 0); O = np.moveaxis(out, ax, 0)
+            dT = T[1:] - T[:-1]                       # dT[k] = T[k+1]-T[k], k=0..n-1
+            eps = 1e-30
+            # musbat tezlik: yuz i+1/2 qiymati T_i + 0.5 psi(r_i)(T_i - T_{i-1}), r_i = (T_{i+1}-T_i)/(T_i-T_{i-1})
+            num = dT[1:]; den = dT[:-1]
+            rp = num / np.where(np.abs(den) > eps, den, np.where(den >= 0, eps, -eps))
+            corr_p = 0.5 * self._koren(rp) * den       # yuz i+1/2 (i=1..n-1) uchun tuzatma, upwind T_i ga
+            # manfiy tezlik: yuz i-1/2 qiymati T_i - 0.5 psi(r)(T_{i+1}-T_i), r = (T_i - T_{i-1})/(T_{i+1}-T_i)
+            rm = den / np.where(np.abs(num) > eps, num, np.where(num >= 0, eps, -eps))
+            corr_m = -0.5 * self._koren(rm) * num      # yuz i-1/2 (i=1..n-1) uchun tuzatma, upwind T_i ga
+            n = T.shape[0]
+            Vi = V[2:-2]
+            # u>0: (T_{i+1/2} - T_{i-1/2}) - (T_i - T_{i-1}) = corr_p[i] - corr_p[i-1]
+            cp = corr_p[1:-1] - corr_p[:-2]            # i = 2..n-3
+            # u<0: (T_{i+1/2} - T_{i-1/2}) - (T_{i+1} - T_i) = corr_m[i+1] - corr_m[i]
+            cm = corr_m[2:] - corr_m[1:-1]             # i = 2..n-3
+            O[2:-2] -= (np.maximum(Vi, 0) * cp + np.minimum(Vi, 0) * cm) / h
+        return out
 
     def _thE(self, kalit, shakl):
         e = self.th_E
@@ -222,7 +257,7 @@ class Yechuvchi:
         for m in range(1, self.smax + 1):
             L2 = self._Lam(thm, 1); L3 = self._Lam(thm, 2)
             ta = thm.copy()
-            self._sweep(0, 1.0 / gamma, F / gamma + L2 + L3 - sg * thm, ta)
+            self._sweep(0, 1.0 / gamma, F / gamma + L2 + L3 - sg * thm + self._D(thm), ta)
             tb = ta.copy()
             self._sweep(1, 1.0 / gamma, ta / gamma - L2, tb)
             tc = tb.copy()
@@ -264,7 +299,7 @@ class Yechuvchi:
         f_ = 0.0 if f is None else f
         C = self.chegara_tuzat(C.copy())
         g1 = dt / 6.0
-        LC = self._Lam(C, 0) + self._Lam(C, 1) + self._Lam(C, 2) - self.sigma * C
+        LC = self._Lam(C, 0) + self._Lam(C, 1) + self._Lam(C, 2) - self.sigma * C + self._D(C)
         th1 = self._douglas(g1, C + g1 * LC + 2.0 * g1 * f_, C)
         g2 = 2.0 * dt / 9.0
         th2 = self._douglas(g2, (4.0 * th1 - C) / 3.0 + g2 * f_, np.maximum(2.0 * th1 - C, 0.0))

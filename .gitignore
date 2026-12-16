@@ -16,3 +16,6 @@ haqiqiy_malumot/
 ivbob_kesh/
 ivbob_natija/
 *.db
+rv/out*/
+verif/*.json
+verif/*.log

@@ -34,7 +34,7 @@ class Model:
                  chegaralar=None, sigma=1e-6, xi=None, Cb=0.0,
                  sxema="aniq", qarshilik="re", C_alpha=C_ALPHA,
                  K_h=1.0e3, h_s=100.0, h_0=10.0, w_dt=1.0e-3, xi_z=1.0e-4,
-                 eps=1e-6, smax=30, cheklovchi=None):
+                 eps=1e-6, smax=30, cheklovchi=None, zichlik=None, sirt_shart="umumiy", adveksiya="upwind"):
         self.tor = tor
         self.kirish = kirish
         self.xi = xi
@@ -49,6 +49,12 @@ class Model:
         self.K_h, self.h_s, self.h_0 = K_h, h_s, h_0
         self.w_dt, self.xi_z = w_dt, xi_z
         self.eps, self.smax = eps, smax
+        # zichlik: None — eski (o'lchamga bog'liq) qiymatlar; son — barcha fraksiyalar uchun bir xil
+        self.zichlik = zichlik
+        # sirt_shart: "umumiy" — yer sirtida to'liq oqim sharti (cho'kish adveksiya orqali,
+        #   diffuzion shartda faqat turbulent qism w_dt); "eski" — v3 dagi diffuzion shart w_s + w_dt
+        self.sirt_shart = sirt_shart
+        self.adveksiya = adveksiya
         self._tayyorla()
 
     # ----------------------------------------------------------
@@ -56,7 +62,9 @@ class Model:
         t = self.tor
         self.d_ort = np.array([np.sqrt(self.chegaralar[i] * self.chegaralar[i + 1])
                                for i in range(self.Nf)])
-        if self.Nf == len(FRAKSIYA_ZICHLIGI):
+        if self.zichlik is not None:
+            self.rho_p = np.full(self.Nf, float(self.zichlik))
+        elif self.Nf == len(FRAKSIYA_ZICHLIGI):
             self.rho_p = np.array(FRAKSIYA_ZICHLIGI)
         else:
             self.rho_p = np.interp(self.d_ort, [0.71e-6, 5e-6, 14.1e-6, 31.6e-6, 70.7e-6],
@@ -65,7 +73,10 @@ class Model:
         self.w_g = stoks_tezligi(self.d_ort, self.rho_p)
         self.v_t = np.array([chokish_tezligi(d, r, qarshilik=self.qarshilik)
                              for d, r in zip(self.d_ort, self.rho_p)])
-        self.w_d = self.v_t + self.w_dt                  # (2.22), (3.8)
+        self.w_d = self.v_t + self.w_dt                  # quruq cho'kish tezligi (16)
+        # diffuzion chegaraviy shartga kiradigan qism: umumiy oqim shartida cho'kish
+        # adveksiya hadi orqali o'tadi, shuning uchun bu yerda faqat w_dt qoladi
+        self.w_bc = (np.full(self.Nf, self.w_dt) if self.sirt_shart == "umumiy" else self.w_d)
         self.tezliklar = [TezlikMaydoni(d, r, qarshilik=self.qarshilik)
                           for d, r in zip(self.d_ort, self.rho_p)]
         self._havo_oldingi = None
@@ -118,9 +129,9 @@ class Model:
             yech = Yechuvchi(t, self.Kx, self.Ky, self.Kz, sigma=self.sigma,
                              sxema=self.sxema, xi=self.xi, xi_z=self.xi_z,
                              th_E=self.Cb[i] if isinstance(self.Cb, (list, tuple)) else self.Cb,
-                             eps=self.eps, smax=self.smax)
+                             eps=self.eps, smax=self.smax, adveksiya=self.adveksiya)
             self.C[i] = yech.qadam(self.C[i], vx, vy, vz, dt,
-                                   F_yuza=self.F[i], w_d=self.w_d[i])
+                                   F_yuza=self.F[i], w_d=self.w_bc[i])
             b = self.balans[i]
             b.Q_em += yech.emissiya
             b.Q_cho += yech.chokish
